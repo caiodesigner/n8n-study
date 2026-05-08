@@ -5,7 +5,8 @@ Projeto simples e gratuito para estudar n8n: voce envia mensagens no Telegram co
 ## O que tem aqui
 
 - `docker-compose.yml`: sobe n8n Community Edition e Postgres local.
-- `sql/init.sql`: cria as tabelas `expenses`, `expense_categories` e `category_rules`.
+- `sql/init.sql`: cria as tabelas de gastos, categorias, grupos de categorias e formas de pagamento.
+- `sql/migrations`: ajustes incrementais para bancos que ja existem.
 - `workflows/telegram-gastos.workflow.json`: workflow importavel no n8n.
 - `sql/queries.sql`: queries de referencia para ajustar ou montar os nodes manualmente.
 
@@ -119,6 +120,8 @@ gasolina 80
 mercado 132,50
 gastei 45 no ifood
 almoco 38,90
+gastei 10 com gasolina no cartao de credito
+gastei 50 no supermercado no pix
 ```
 
 Voce tambem pode enviar audio/voz no Telegram dizendo algo como:
@@ -130,18 +133,32 @@ mercado 132 reais e 50 centavos
 
 O audio e transcrito localmente pelo servico `whisper`, sem API paga. O primeiro audio pode demorar porque o modelo e baixado e carregado. O modelo padrao e `tiny`, mais leve; para melhorar a qualidade, troque `ASR_MODEL=base` ou `ASR_MODEL=small` no `.env` e rode `docker compose up -d whisper`.
 
-Criar regra manual de categoria:
+Criar regra manual de categoria/grupo:
 
 ```text
-categoria ifood = comida
+categoria ifood = alimentacao
 categoria shell = transporte
 categoria drogaria = saude
+```
+
+Nesse formato, a palavra antes do `=` vira a categoria e o texto depois do `=` vira o grupo. Exemplo: `categoria gasolina = transporte` faz com que gastos com gasolina aparecam como categoria `gasolina` dentro do grupo `transporte`.
+
+Criar regra manual de forma de pagamento:
+
+```text
+pagamento credito = cartao de credito
+pagamento debito = cartao de debito
+pagamento dinheiro = dinheiro
 ```
 
 Consultar:
 
 ```text
 relatorio
+relatorio pagamentos
+relatorio categorias
+relatorio cartao
+relatorio alimentacao
 ultimos
 categorias
 ajuda
@@ -149,12 +166,31 @@ ajuda
 
 ## Como a categorizacao funciona
 
-O workflow tenta categorizar em duas camadas:
+O workflow separa tres conceitos:
+
+1. **Categoria**: o item do gasto, como `gasolina`, `supermercado`, `delivery`.
+2. **Grupo de categoria**: o agrupamento da categoria, como `transporte`, `alimentacao`, `saude`.
+3. **Forma de pagamento**: como voce pagou, como `cartao de credito`, `pix`, `dinheiro`.
+
+O workflow tenta classificar em duas camadas:
 
 1. Regras manuais na tabela `category_rules`, criadas por mensagem no Telegram.
-2. Heuristicas simples no node `Parse Message`, como gasolina/posto/uber para `transporte`, ifood/almoco/jantar para `comida`, mercado/supermercado para `mercado`.
+2. Heuristicas simples no node `Parse Message`, como gasolina/posto para `transporte/gasolina`, ifood/almoco/jantar para `alimentacao/restaurante`, mercado/supermercado para `alimentacao/supermercado`.
 
-Se nada bater, a categoria vira `outros`.
+As formas de pagamento tambem podem vir por heuristica ou por regras manuais em `payment_rules`.
+
+Se nada bater, a categoria e o grupo viram `outros`, e o pagamento vira `nao informado`.
+
+## Atualizar um banco que ja existe
+
+Se voce ja tinha rodado a versao anterior do projeto, aplique a migration:
+
+```bash
+docker compose up -d postgres
+docker compose exec -T postgres psql -U n8n -d n8n -f /sql/migrations/002_category_groups_payment_methods.sql
+```
+
+Depois importe novamente `workflows/telegram-gastos.workflow.json` no n8n, selecione as mesmas credenciais e publique o workflow.
 
 ## Audio no Telegram
 
@@ -183,6 +219,7 @@ Dentro do `psql`:
 ```sql
 SELECT * FROM expenses ORDER BY spent_at DESC;
 SELECT * FROM category_rules ORDER BY created_at DESC;
+SELECT * FROM payment_rules ORDER BY created_at DESC;
 ```
 
 ## Observacoes
